@@ -42,8 +42,11 @@
   ) {
     font: 400 10px/1.35 system-ui, sans-serif !important;
   }
-  :where(.caption, .caption > span, .choice-user, .empty, #sidebar-pin, #rail-room-name) {
+  :where(.choice-user, .empty, #sidebar-pin, #rail-room-name) {
     font: 400 9px/1.35 system-ui, sans-serif !important;
+  }
+  :where(.caption, .caption > span) {
+    font: 400 14px/1.35 system-ui, sans-serif !important;
   }
   .room h1,
   #room-name,
