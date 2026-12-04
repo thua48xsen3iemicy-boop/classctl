@@ -26,7 +26,7 @@ def installation():
     ):
         raise ValueError("Initial student installation is required (ops/ssh/deploy.py)")
     current = link.resolve(strict=True)
-    if current.parent != BASE or not REVISION.fullmatch(current.name):
+    if current.parent != BASE.resolve() or not REVISION.fullmatch(current.name):
         raise ValueError(f"Unexpected session release path: {current}")
     script = launcher.read_text()
     prefix = re.escape(str(BASE))
@@ -34,7 +34,8 @@ def installation():
     match = re.search(release_path, script, flags=re.MULTILINE)
     if match is None:
         raise ValueError(f"Unrecognized student launcher: {launcher}")
-    return current, script, match
+    # Keep the installation path used by the SSH launcher, including any symlinks.
+    return BASE / current.name, script, match
 
 
 def service(action, *, check=True):

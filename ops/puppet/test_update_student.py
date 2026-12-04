@@ -113,6 +113,25 @@ class UpdateStudentTest(unittest.TestCase):
         self.assertEqual(self.link.resolve(), self.initial)
         self.assertEqual(self.launcher.read_text(), self.launch_script(self.initial))
 
+    def test_updates_through_a_symlinked_installation_directory(self):
+        physical_base = self.base.parent / "var/calculate/opt"
+        physical_base.parent.mkdir(parents=True)
+        self.base.rename(physical_base)
+        self.base.symlink_to(physical_base, target_is_directory=True)
+
+        latest = self.commit("latest")
+        self.publish(latest)
+        target = self.base / latest
+        updater.apply(target)
+        self.assertEqual(self.link.resolve(), physical_base / latest)
+        self.assertEqual(self.launcher.read_text(), self.launch_script(target))
+        self.service.assert_any_call("restart")
+
+        self.service.reset_mock()
+        with patch.object(sys, "argv", ["update_student.py", latest, "--current"]):
+            self.assertEqual(updater.main(), 0)
+        self.service.assert_called_once_with("status", check=False)
+
     def test_failed_restart_restores_initial_launcher(self):
         latest = self.commit("broken service")
         self.publish(latest)
