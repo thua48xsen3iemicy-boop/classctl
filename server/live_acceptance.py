@@ -445,7 +445,7 @@ def check_overview_grid(context, origin, status):
         ]
         long_caption = captions.nth(3)
         assert long_caption.get_attribute("title") == f"pc-04 · {long_name}"
-        assert long_caption.evaluate("label => getComputedStyle(label).fontSize") == "9px"
+        assert long_caption.evaluate("label => getComputedStyle(label).fontSize") == "14px"
         assert long_caption.evaluate("""caption => {
             const [computer, student] = caption.children;
             return computer.scrollWidth === computer.clientWidth &&
@@ -522,8 +522,8 @@ def check_overview_grid(context, origin, status):
             ("#choices-panel > label", "10px", "400"),
             (".choice-node", "10px", "400"),
             (".choice-user", "9px", "400"),
-            (".caption-node", "9px", "600"),
-            (".caption > span:nth-child(2)", "9px", "400"),
+            (".caption-node", "14px", "600"),
+            (".caption > span:nth-child(2)", "14px", "400"),
         ):
             assert page.locator(selector).first.evaluate("""element => {
                 const {fontSize, fontWeight} = getComputedStyle(element);
