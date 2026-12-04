@@ -6,7 +6,7 @@
 
 ## Публикация ревизии
 
-Поместите каталог `ops/puppet/classctl_student` в `modulepath` нужного окружения Puppet. Из корня Git-репозитория опубликуйте bundle с зафиксированным `HEAD`. Замените путь на каталог установленного модуля.
+Поместите каталог `ops/puppet/classctl_student` в `modulepath` нужного окружения Puppet. Обе роли по умолчанию скачивают один bundle из `classctl_student/files/releases/`. Из корня Git-репозитория опубликуйте bundle с зафиксированным `HEAD`. Замените путь на каталог установленного модуля.
 
 ```sh
 module_dir=/path/to/puppet/modules/classctl_student
@@ -37,11 +37,10 @@ classctl_student::revision: '0123456789abcdef0123456789abcdef01234567'
 ## Учительский ПК
 
 1. Скопируйте каталог `ops/puppet/classctl_teacher` в `modulepath` Puppet и назначьте `include classctl_teacher` в своём профиле учительского ПК. Класс можно назначить заранее. Доставку релиза Puppet начнёт, когда найдёт установленную службу `classctl-server`, её TLS-файлы, политику и базу аудитории.
-2. Положите bundle в `classctl_teacher/files/releases/` и задайте `classctl_teacher::revision` в Hiera. Чтобы использовать уже опубликованный bundle из ученического или своего модуля, укажите каталог в `classctl_teacher::release_source`. Для явного отката снова задайте предыдущий SHA.
+2. Опубликуйте общий bundle в `classctl_student/files/releases/` и задайте `classctl_teacher::revision` в Hiera. Для одновременного обновления обеих ролей укажите один SHA в обоих параметрах `revision`. Для явного отката снова задайте предыдущий SHA. Если учительская роль использует отдельный источник, его можно задать через `classctl_teacher::release_source`.
 
 ```yaml
 classctl_teacher::revision: '0123456789abcdef0123456789abcdef01234567'
-classctl_teacher::release_source: 'puppet:///modules/classctl_student/releases'
 ```
 
 Модуль обновляет код в существующем запуске `classctl-server` из SSH-деплоя под OpenRC или systemd. Сохраняются аргументы запуска, порты, файлы TLS, политика и SQLite. После перезапуска проверяются локальный портал и `/state`. Подключения ученических ПК для этой проверки не требуются. Если запуск или проверка портала не проходят, модуль восстанавливает прежний запуск.
