@@ -22,6 +22,7 @@ define classctl_student::update (
     }
 
     exec { 'classctl update student':
+      provider  => posix,
       command   => ['/usr/bin/python3', $updater, $revision],
       unless    => "/usr/bin/python3 ${updater} ${revision} --current",
       path      => ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'],
