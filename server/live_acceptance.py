@@ -601,7 +601,7 @@ def run(tmp, stack, x11, listeners_only):
     agent_origin = f"https://localhost:{agent_port}"
     origin = f"http://127.0.0.1:{ui_port}"
     ice = []
-    if not listeners_only and shutil.which("turnserver"):
+    if not listeners_only and "--fallback-only" not in sys.argv and shutil.which("turnserver"):
         turn = port()
         password = secrets.token_urlsafe(12)
         start(
@@ -704,6 +704,7 @@ def run(tmp, stack, x11, listeners_only):
         args = ["--socket", tmp / "socket", "--node", "pc-01"]
         if x11:
             return start([sys.executable, script, *args])
+        args.extend(["--parent-pid", str(os.getpid())])
         mock_nss = """
 import os
 import pwd
@@ -775,6 +776,29 @@ with patch("pwd.getpwuid", return_value=pwd.struct_passwd(user)):
         assert all(later - earlier >= 500 for earlier, later in zip(times, times[1:])), times
         print("Preview: at least 500 ms between captures on a moving synthetic screen")
     status = page.evaluate("async()=>(await (await fetch('/state')).json()).nodes['pc-01']")
+    # Keep the real preview subscription and signalling, but withhold the
+    # WebRTC answer to reproduce a connection that never supplies a frame.
+    page.evaluate("""() => {
+        window.restoreAnswer = RTCPeerConnection.prototype.setRemoteDescription;
+        RTCPeerConnection.prototype.setRemoteDescription = async () => {};
+    }""")
+    thumbnail.click(button="middle")
+    page.wait_for_function("document.querySelector('#focus canvas')?.width > 1")
+    page.locator(".video-status").filter(has_text="Нет видео WebRTC").wait_for(timeout=15000)
+    assert page.evaluate("pcs.at(-1).connectionState === 'closed'")
+    assert page.locator("#focus canvas").evaluate(
+        "c => c.toDataURL() === document.querySelector('#grid canvas').toDataURL()"
+    )
+    page.locator("video").hover()
+    page.mouse.wheel(0, 120)
+    page.wait_for_function("""() => document.querySelector('#focus canvas')?.toDataURL()
+        === document.querySelectorAll('#grid canvas')[1].toDataURL()""")
+    page.locator("video").click(button="right")
+    page.locator("#focus").wait_for(state="hidden")
+    page.evaluate("() => { RTCPeerConnection.prototype.setRemoteDescription = window.restoreAnswer; }")
+    print("Middle click: live preview while WebRTC stalls, switch and close OK")
+    if "--fallback-only" in sys.argv:
+        return
     check_overview_grid(ctx, origin, status)
     check_dense_grid(ctx, origin, status)
     check_nextcloud_embedding(browser, tmp, origin, grid)

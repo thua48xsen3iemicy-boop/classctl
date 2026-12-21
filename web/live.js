@@ -61,6 +61,9 @@ function clearGrid() {
   grid.replaceChildren();
 }
 function closeConnection(connection) {
+  clearTimeout(connection.deadline);
+  connection.waiting.remove();
+  connection.status.remove();
   connection.cleanup?.();
   connection.ws.close();
   connection.peer.close();
@@ -170,7 +173,12 @@ function connectMonitor(view, id) {
   const ws = socket(control);
   const peer = new RTCPeerConnection({ iceServers: state.iceServers });
   const video = document.createElement("video");
-  const active = { ws, peer, video, id };
+  const waiting = document.createElement("canvas");
+  const status = document.createElement("span");
+  status.className = "video-status";
+  status.setAttribute("role", "status");
+  status.textContent = "Подключение к видео…";
+  const active = { ws, peer, video, id, waiting, status };
   const isCurrent = () => focus === view && view.connection === active;
   view.connection = active;
   el("swap").hidden = binding.session.monitors.length < 2;
@@ -190,8 +198,11 @@ function connectMonitor(view, id) {
   video.muted = true;
   video.playsInline = true;
   video.onplaying = () => {
-    if (!isCurrent() || active.playing) return;
+    if (!isCurrent() || active.playing || active.fallback) return;
     active.playing = true;
+    clearTimeout(active.deadline);
+    waiting.remove();
+    status.remove();
 
     if (control) {
       active.cleanup = bindInput(
@@ -200,11 +211,47 @@ function connectMonitor(view, id) {
       el("mode").textContent = "Управление включено";
     } else el("mode").textContent = "Режим просмотра";
   };
-  monitorView.append(video);
+  monitorView.append(video, waiting, status);
+  const preview = cards.get(seat.seatId).previews.get(id);
+  active.refresh = () => {
+    const image = preview();
+    if (!image) {
+      waiting.width = 1;
+      if (active.fallback) back();
+      return;
+    }
+    waiting.width = image.width;
+    waiting.height = image.height;
+    waiting.getContext("2d").drawImage(image, 0, 0);
+  };
+  active.refresh();
   const stop = () => {
-    if (!isCurrent()) return;
+    if (!isCurrent() || active.fallback) return;
     back();
     el("notice").textContent = "Соединение с монитором завершено";
+  };
+  const fallback = () => {
+    if (!isCurrent() || active.fallback) return;
+    if (active.playing || !preview()) {
+      stop();
+      el("notice").textContent = "Нет видео WebRTC. Проверьте соединение UDP или TURN.";
+      return;
+    }
+    // Release the exclusive channel. Only the grid subscription remains.
+    active.fallback = true;
+    clearTimeout(active.deadline);
+    view.mode = "view";
+    ws.onclose = ws.onerror = null;
+    ws.close();
+    peer.close();
+    status.textContent = control
+      ? "Нет видео WebRTC · Только превью, управление отключено"
+      : "Нет видео WebRTC · Превью до 2 кадров/с";
+    el("mode").textContent = status.textContent;
+  };
+  active.deadline = setTimeout(fallback, control ? 4000 : 10000);
+  peer.onconnectionstatechange = () => {
+    if (peer.connectionState === "failed") fallback();
   };
   ws.onclose = stop;
   ws.onerror = stop;
@@ -228,7 +275,7 @@ function connectMonitor(view, id) {
             if (peer.iceGatheringState === "complete") resolve();
           };
         });
-      if (isCurrent())
+      if (isCurrent() && !active.fallback)
         ws.send(JSON.stringify({ request, offer: peer.localDescription }));
     } catch {
       stop();
@@ -247,9 +294,10 @@ async function switchMonitor(step) {
   el("swap").setAttribute("aria-disabled", "true");
   el("mode").textContent = "Подключение…";
   // The coordinator acknowledges closure after releasing exclusive control.
-  const closed = new Promise((resolve) =>
-    current.ws.addEventListener("close", resolve, { once: true }),
-  );
+  const closed = new Promise((resolve) => {
+    if (current.ws.readyState === WebSocket.CLOSED) resolve();
+    else current.ws.addEventListener("close", resolve, { once: true });
+  });
   closeConnection(current);
   await closed;
   if (focus === view) connectMonitor(view, next.monitorId);
@@ -269,7 +317,7 @@ monitorView.addEventListener(
   },
   { passive: false },
 );
-function preview(seat, binding, m, name, identity, outputs, onDisconnect) {
+function preview(seat, binding, m, name, identity, outputs, previews, onDisconnect) {
   const request = {
     version: 1,
     kind: "preview.subscribe",
@@ -283,10 +331,17 @@ function preview(seat, binding, m, name, identity, outputs, onDisconnect) {
     canvas = document.createElement("canvas");
   canvas.width = 1;
   canvas.height = 1;
+  previews.set(m.monitorId, () => !previewIssue && canvas.width > 1 ? canvas : null);
+  function refreshFocus() {
+    const active = focus?.connection;
+    if (focus?.seat === seat && active?.id === m.monitorId && !active.playing)
+      active.refresh();
+  }
   let previewIssue;
   function setPreviewIssue(text = "") {
     if (text === previewIssue) return;
     previewIssue = text;
+    refreshFocus();
     const suffix = text ? " · " + text : "";
     panel.setAttribute("aria-description", identity + suffix);
     panel.title = identity + " · " + name + suffix;
@@ -316,7 +371,8 @@ function preview(seat, binding, m, name, identity, outputs, onDisconnect) {
       canvas.height = image.height;
       canvas.getContext("2d").drawImage(image, 0, 0);
       verified = performance.now();
-      setPreviewIssue();
+      if (previewIssue) setPreviewIssue();
+      else refreshFocus();
     },
     clear: () => {
       canvas.width = 1;
@@ -727,6 +783,7 @@ function createCard(seat, binding, displayName, sig) {
   const entry = {
     card,
     signature: sig,
+    previews: new Map(),
     stop() {
       stops.forEach((fn) => fn());
       card.remove();
@@ -736,7 +793,7 @@ function createCard(seat, binding, displayName, sig) {
   card.style.setProperty("--outputs", monitors.length || 1);
   for (const [index, monitor] of monitors.entries()) {
     stops.push(
-      preview(seat, binding, monitor, "Экран " + (index + 1), identity, outputs, () => {
+      preview(seat, binding, monitor, "Экран " + (index + 1), identity, outputs, entry.previews, () => {
         entry.signature = null;
       }),
     );
