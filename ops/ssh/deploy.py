@@ -194,7 +194,9 @@ def deploy(cfg, state, tmp, only_nodes, rename_from=None):
     elif existing_room and existing_room != cfg["room"]:
         raise ValueError(
             f"{server}: existing room is {existing_room}, requested {cfg['room']}. "
-            "Check the coordinator and room in the deployment inventory."
+            "Check the coordinator and room in the deployment inventory. "
+            f"To rename this room, repeat the full deployment with --rename-room-from {existing_room} "
+            "and the original CA directory (--state), without --only-node."
         )
     students = [s for s in cfg["students"] if not only_nodes or s["node"] in only_nodes]
     policy = {"teachers": {"local": {"rooms": {cfg["room"]: cfg["rights"]}}}, "nodes": {}}

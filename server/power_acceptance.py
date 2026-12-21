@@ -86,7 +86,7 @@ async def check_ui(origin):
         assert await page.evaluate("localStorage.getItem('classctl.theme')") == "dark"
         sidebar = page.locator("#power")
         await expect(page.locator("#sidebar-panel button:not(#sidebar-pin, .theme-toggle)")).to_have_text([
-            "Компьютеры", "Выключить все", "Перезагрузить все", "Выключить без графической сессии",
+            "Компьютеры", "Выключить все", "Выключить без графической сессии", "Перезагрузить все",
         ])
         power_buttons = sidebar.get_by_role("button")
         await expect(power_buttons).to_have_count(3)
