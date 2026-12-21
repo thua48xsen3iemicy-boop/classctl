@@ -17,6 +17,7 @@ from aiohttp import ClientError, ClientSession, WSMsgType, web
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from actions.power import CAPABILITIES
 from node.power import Power
+from node.desktop import Desktop
 
 
 async def forward(msg, dst):
@@ -94,6 +95,22 @@ async def main(args):
     local = None
     local_peer = None
     checking_session = asyncio.Lock()
+    desktop = Desktop(active_seat)
+
+    async def bootstrap():
+        def needed():
+            return upstream is not None and local is None and not checking_session.locked()
+
+        while True:
+            # Give the KDE autostart agent first chance after each reconnect.
+            previous = upstream
+            await asyncio.sleep(3)
+            if previous is not upstream and desktop.child is None:
+                continue
+            try:
+                await desktop.maintain(args, needed)
+            except OSError as error:
+                print(f"Cannot start X11 source: {error}", flush=True)
 
     async def idle(ws):
         await ws.send_json(
@@ -125,7 +142,7 @@ async def main(args):
         session_path = None
         if not args.test_session:
             async with checking_session:
-                session_path = await asyncio.to_thread(active_seat, pid, uid)
+                session_path = await desktop.identify(pid, uid)
             if session_path is None:
                 raise web.HTTPForbidden()
             if local is not None or upstream is None:
@@ -166,7 +183,7 @@ async def main(args):
             elif not args.test_session:
                 current = local
                 pid, uid, session_path = local_peer
-                if await asyncio.to_thread(active_seat, pid, uid) != session_path:
+                if await desktop.identify(pid, uid) != session_path:
                     await current.close()
             await asyncio.sleep(0.7)
 
@@ -222,9 +239,14 @@ async def main(args):
     else:
         os.chown(args.socket, args.uid, -1)
     print(f"Слушаю Unix-сокет {args.socket}", flush=True)
+    task = asyncio.create_task(bootstrap()) if power and args.uid is None else None
     try:
         await connect()
     finally:
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await desktop.stop()
         await runner.cleanup()
 
 

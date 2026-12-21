@@ -459,6 +459,11 @@ async def reconnect(args):
         await asyncio.sleep(1)
 
 
+async def watch_parent(pid):
+    while os.getppid() == pid:
+        await asyncio.sleep(1)
+
+
 async def wait_for_release(link, current):
     while True:
         try:
@@ -472,6 +477,14 @@ async def wait_for_release(link, current):
 
 
 async def run_until_update(args):
+    if args.parent_pid is not None:
+        connection = asyncio.create_task(reconnect(args))
+        try:
+            await watch_parent(args.parent_pid)
+        finally:
+            connection.cancel()
+            await asyncio.gather(connection, return_exceptions=True)
+        return None
     if args.release_link is None:
         await reconnect(args)
         return None
@@ -495,6 +508,7 @@ if __name__ == "__main__":
     p.add_argument("--node", required=True)
     p.add_argument("--synthetic", action="store_true")
     p.add_argument("--release-link", type=Path)
+    p.add_argument("--parent-pid", type=int)
     args = p.parse_args()
 
     # aiortc 1.14.0 has no public bitrate setting for its VP8 sender.

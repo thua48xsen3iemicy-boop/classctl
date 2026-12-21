@@ -174,7 +174,7 @@ def existing_node_policy(server, state, unchanged):
     remote_ca = remote(server, *privilege(server), "cat", "/etc/classctl/server/ca.pem")
     local_ca = state / "ca.pem"
     if not local_ca.is_file() or local_ca.read_bytes() != remote_ca:
-        raise ValueError("Selective deployment requires the existing classroom CA. Check --state.")
+        raise ValueError("This deployment requires the existing classroom CA. Check --state.")
 
     current = json.loads(remote(server, *privilege(server), "cat", "/etc/classctl/policy.json"))
     nodes = {fp: node for fp, node in current["nodes"].items() if node in unchanged}
@@ -184,10 +184,14 @@ def existing_node_policy(server, state, unchanged):
     return nodes
 
 
-def deploy(cfg, state, tmp, only_nodes):
+def deploy(cfg, state, tmp, only_nodes, rename_from=None):
     server, dns, port = cfg["coordinator"], cfg["dns"], cfg["port"]
     existing_room = worker(server, "existing-room").decode().strip()
-    if existing_room and existing_room != cfg["room"]:
+    if rename_from is not None:
+        if only_nodes or not existing_room or existing_room != rename_from:
+            raise ValueError(f"Rename requires full deployment and matching old room (found {existing_room!r})")
+        existing_node_policy(server, state, {s["node"] for s in cfg["students"]})
+    elif existing_room and existing_room != cfg["room"]:
         raise ValueError(
             f"{server}: existing room is {existing_room}, requested {cfg['room']}. "
             "Check the coordinator and room in the deployment inventory."
@@ -224,14 +228,14 @@ def deploy(cfg, state, tmp, only_nodes):
             raise ValueError("Two nodes share a certificate")
         policy["nodes"][fp] = node
     upload(server, "/etc/classctl/room.json", json.dumps(room).encode())
-    worker(server, "inventory", rev)
+    worker(server, "inventory", rev, rename_from or "")
     upload(server, "/etc/classctl/policy.json", json.dumps(policy).encode())
     worker(server, "server", rev, port, cfg["ui_port"])
     url = f"https://{dns}:{port}"
     for s in students:
         worker(s["ssh"], "student", rev, s["node"], url)
     ui = f"http://127.0.0.1:{cfg['ui_port']}"
-    worker(server, "check", ui, *(s["node"] for s in students))
+    print(worker(server, "check", ui, *(s["node"] for s in students)).decode().strip())
     print(f"Teacher portal on {server}: {ui}/")
 
 
@@ -247,10 +251,15 @@ def main():
     parser.add_argument("--check", action="store_true", help="validate inventory offline")
     parser.add_argument("--only-node", action="append", default=[], metavar="ID",
                         help="deploy to the coordinator and this student node (repeatable)")
+    parser.add_argument("--rename-room-from", metavar="OLD_ID", help="rename this existing room on full deployment")
     args = parser.parse_args()
     cfg = json.loads(args.inventory.read_text())
     try:
         validate(cfg)
+        if args.rename_room_from is not None:
+            if args.only_node or args.rename_room_from == cfg["room"]:
+                parser.error("rename requires a different room ID and a full deployment")
+            token(args.rename_room_from, r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
     except ValueError as error:
         parser.error(str(error))
     only_nodes = set(args.only_node)
@@ -265,7 +274,7 @@ def main():
     with (args.state / "lock").open("a") as lock, tempfile.TemporaryDirectory() as temp:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            deploy(cfg, args.state, Path(temp), only_nodes)
+            deploy(cfg, args.state, Path(temp), only_nodes, args.rename_room_from)
         except ValueError as error:
             parser.exit(1, f"{error}\n")
 

@@ -84,6 +84,17 @@ def accept():
             assert "pc-03" in str(err)
         else:
             raise AssertionError("Unexpected removal from the inventory")
+        seed.write_text(json.dumps(dict(desired, roomId="lab-new")))
+        for old in (None, "wrong"):
+            try:
+                inventory(db, seed, extend=True, rename_from=old)
+            except ValueError:
+                assert inventory(db, seed) == expanded
+            else:
+                raise AssertionError("Unconfirmed rename")
+        renamed = inventory(db, seed, extend=True, rename_from=room["roomId"])
+        expanded = dict(expanded, roomId="lab-new")
+        assert renamed == expanded
         with sqlite3.connect(db) as conn:
             assert conn.execute("SELECT event FROM audit").fetchall() == [("before deployment",)]
         with running(db) as call:
