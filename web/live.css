@@ -273,17 +273,14 @@ body {
   border-radius: 1px;
   background: currentColor;
 }
-[data-require-no-session] .power-icon::before {
-  inset: 1px 0 3px;
-  border: 1.5px solid currentColor;
-  border-radius: 2px;
+[data-require-no-session] .power-icon {
+  /* Keep the power symbol and mark the narrower scope with a minus badge. */
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cg fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M8.5 1.5v7M4.3 4.5A7 7 0 0 0 9 17M12.7 4.5A7 7 0 0 1 15.5 10'/%3E%3C/g%3E%3Cpath fill-rule='evenodd' d='M20 16a4 4 0 1 1-8 0 4 4 0 1 1 8 0M13.5 15.2v1.6h5v-1.6z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
+[data-require-no-session] .power-icon::before,
 [data-require-no-session] .power-icon::after {
-  top: auto;
-  bottom: 0;
-  left: 4px;
-  width: 6px;
-  height: 1.5px;
+  content: none;
 }
 [data-action="system.reboot"] .power-icon::before {
   inset: 1px 1px 1px 0;
