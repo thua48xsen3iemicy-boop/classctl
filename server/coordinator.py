@@ -55,7 +55,7 @@ def append_nodes(room, desired):
         column += 1
 
 
-def inventory(database, seed, *, extend=False):
+def inventory(database, seed, *, extend=False, rename_from=None):
     with sqlite3.connect(database) as db:
         if extend:
             db.execute("BEGIN IMMEDIATE")
@@ -63,12 +63,18 @@ def inventory(database, seed, *, extend=False):
         row = db.execute("SELECT room FROM inventory WHERE id=1").fetchone()
         room = json.loads(row[0] if row else seed.read_text())
         validate_room(room)
+        if rename_from is not None and (not extend or not row or room["roomId"] != rename_from):
+            raise ValueError("Stored room does not match the requested rename")
         if not row:
             db.execute("INSERT INTO inventory VALUES (1, ?)", (json.dumps(room),))
         elif extend:
             previous_count = len(room["seats"])
-            append_nodes(room, json.loads(seed.read_text()))
-            if len(room["seats"]) != previous_count:
+            desired = json.loads(seed.read_text())
+            if rename_from is not None:
+                validate_room(desired)
+                room["roomId"] = desired["roomId"]
+            append_nodes(room, desired)
+            if rename_from is not None or len(room["seats"]) != previous_count:
                 validate_room(room)
                 db.execute("UPDATE inventory SET room = ? WHERE id = 1", (json.dumps(room),))
         return room

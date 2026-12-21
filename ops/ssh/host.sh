@@ -166,13 +166,13 @@ csr)
 inventory)
     release=$base/$1
     install -d -m 700 "$var/coordinator"
-    "$release/.venv/bin/python" - "$release/server" "$var/coordinator/room.sqlite" "$etc/room.json" <<'PY'
+    "$release/.venv/bin/python" - "$release/server" "$var/coordinator/room.sqlite" "$etc/room.json" "${2:-}" <<'PY'
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from coordinator import inventory
 try:
-    inventory(sys.argv[2], Path(sys.argv[3]), extend=True)
+    inventory(sys.argv[2], Path(sys.argv[3]), extend=True, rename_from=sys.argv[4] or None)
 except ValueError as error:
     sys.exit(str(error))
 PY
@@ -236,7 +236,14 @@ except (ValueError, KeyError, TypeError, AttributeError):
 if offline:
     print("Waiting for: " + ", ".join(offline))
     sys.exit(1)
+missing = [n for n in sys.argv[1:] if nodes[n].get("session") is None]
+print("Online without graphical session:", ", ".join(missing) or "-")
 ' "$@" <<< "$response"); then
+                if [[ $status != "Online without graphical session: -" && $attempt -lt 9 ]]; then
+                    sleep 1
+                    continue
+                fi
+                printf '%s\n' "$status"
                 exit 0
             fi
         else

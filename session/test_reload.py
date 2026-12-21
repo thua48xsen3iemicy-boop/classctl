@@ -23,6 +23,15 @@ async def stop(process):
 
 
 class ReloadAcceptance(unittest.IsolatedAsyncioTestCase):
+    async def test_temporary_agent_exits_without_its_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, ROOT / "session/live.py", "--synthetic", "--node", "pc-01",
+                "--socket", Path(tmp) / "missing.sock", "--parent-pid", "0",
+            )
+            self.addAsyncCleanup(stop, process)
+            self.assertEqual(await asyncio.wait_for(process.wait(), 5), 0)
+
     async def test_switch_release_in_same_process(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         first, second = (directory / name for name in ("first", "second"))
