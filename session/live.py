@@ -11,6 +11,7 @@ import re
 import socket
 import subprocess
 import sys
+import syslog
 import time
 import uuid
 from datetime import datetime, timezone
@@ -149,6 +150,22 @@ def capture_previews(monitors, fake, previous):
     return previews
 
 
+def video_log(channel, event):
+    # The channel key and SDP contain secrets. Log only a local diagnostic ID.
+    message = f"stream={channel['trace']} {event}"
+    syslog.syslog(syslog.LOG_INFO, message)
+    if not Path("/dev/log").exists():
+        print(f"classctl-video {message}", file=sys.stderr, flush=True)
+
+
+def watch_peer(channel, peer):
+    def changed():
+        video_log(channel, f"ice={peer.iceConnectionState} connection={peer.connectionState}")
+
+    peer.on("iceconnectionstatechange", changed)
+    peer.on("connectionstatechange", changed)
+
+
 class ScreenTrack(VideoStreamTrack):
     frame_interval = 1 / 15
     rtp_time_base = Fraction(1, 90_000)
@@ -173,9 +190,15 @@ class ScreenTrack(VideoStreamTrack):
         if self.started_at is None:
             self.started_at = self.last_capture_at
         elapsed = self.last_capture_at - self.started_at
-        image = await asyncio.to_thread(self.source.image, self.channel)
-        self.source.check(self.channel)
-        frame = VideoFrame.from_image(image)
+        try:
+            image = await asyncio.to_thread(self.source.image, self.channel)
+            self.source.check(self.channel)
+            frame = VideoFrame.from_image(image)
+        except Exception as error:
+            video_log(self.channel, f"capture_error={type(error).__name__}")
+            raise
+        if self.last_capture_at == self.started_at:
+            video_log(self.channel, f"first_frame={frame.width}x{frame.height}")
         frame.pts = round(elapsed / self.rtp_time_base)
         frame.time_base = self.rtp_time_base
         return frame
@@ -223,7 +246,15 @@ class Source:
             if "controller" in c:
                 c["controller"].close()
             if "peer" in c:
-                await c["peer"].close()
+                peer = c["peer"]
+                try:
+                    stats = await peer.getStats()
+                    packets = sum(s.packetsSent for s in stats.values() if s.type == "outbound-rtp")
+                    video_log(c, f"closing ice={peer.iceConnectionState} packets_sent={packets}")
+                except Exception as error:
+                    video_log(c, f"stats_error={type(error).__name__}")
+                finally:
+                    await peer.close()
 
     def freshness(self):
         previews = [
@@ -388,6 +419,8 @@ class Source:
                         dict(key=key, message=dict(req, kind="preview.ready"))
                     )
                 elif req["kind"] == "access":
+                    c["trace"] = uuid.uuid4().hex[:8]
+                    video_log(c, f"open mode={req['mode']}")
                     if req["mode"] == "control":
                         if not self.control_features or any(
                             "controller" in ch for ch in self.channels.values()
@@ -397,18 +430,28 @@ class Source:
                             continue
                         try:
                             c["controller"] = Controller()
-                        except Exception:
+                        except Exception as error:
+                            video_log(c, f"input_error={type(error).__name__}")
                             await self.close(key)
                             await self.ws.send_json(dict(key=key, op="ended"))
                             continue
                         c["inputUntil"] = time.monotonic() + 5
                     peer = RTCPeerConnection(RTCConfiguration(iceServers=[]))
                     c["peer"] = peer
-                    await peer.setRemoteDescription(
-                        RTCSessionDescription(**data["offer"])
-                    )
-                    peer.addTrack(ScreenTrack(self, c))
-                    await peer.setLocalDescription(await peer.createAnswer())
+                    watch_peer(c, peer)
+                    try:
+                        offer = RTCSessionDescription(**data["offer"])
+                        video_log(c, f"browser_candidates={offer.sdp.count('a=candidate:')}")
+                        await peer.setRemoteDescription(offer)
+                        peer.addTrack(ScreenTrack(self, c))
+                        await peer.setLocalDescription(await peer.createAnswer())
+                    except Exception as error:
+                        video_log(c, f"negotiation_error={type(error).__name__}")
+                        await self.close(key)
+                        await self.ws.send_json(dict(key=key, op="ended"))
+                        continue
+                    count = peer.localDescription.sdp.count("a=candidate:")
+                    video_log(c, f"answer agent_candidates={count}")
                     await self.ws.send_json(
                         dict(
                             key=key,
@@ -510,6 +553,7 @@ if __name__ == "__main__":
     p.add_argument("--release-link", type=Path)
     p.add_argument("--parent-pid", type=int)
     args = p.parse_args()
+    syslog.openlog("classctl-video", syslog.LOG_PID)
 
     # aiortc 1.14.0 has no public bitrate setting for its VP8 sender.
     # Apply the LAN bitrate range to the screen capture process only.

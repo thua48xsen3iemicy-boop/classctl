@@ -785,6 +785,7 @@ with patch("pwd.getpwuid", return_value=pwd.struct_passwd(user)):
     thumbnail.click(button="middle")
     page.wait_for_function("document.querySelector('#focus canvas')?.width > 1")
     page.locator(".video-status").filter(has_text="Нет видео WebRTC").wait_for(timeout=15000)
+    page.locator(".video-status").filter(has_text="Нет ответа агента · ICE-кандидаты").wait_for()
     assert page.evaluate("pcs.at(-1).connectionState === 'closed'")
     assert page.locator("#focus canvas").evaluate(
         "c => c.toDataURL() === document.querySelector('#grid canvas').toDataURL()"
