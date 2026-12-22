@@ -502,6 +502,10 @@ button:focus-visible,
   }
 }
 #focus .video-status {
+  white-space: pre-line;
+  text-align: center;
+  width: max-content;
+  max-width: 95%;
   position: absolute;
   bottom: 16px;
   left: 50%;

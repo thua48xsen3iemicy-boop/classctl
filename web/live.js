@@ -166,6 +166,32 @@ function openView(seat, id, trigger, requestedMode = "control") {
   connectMonitor(view, id);
   el("handle").focus({ preventScroll: true });
 }
+// Snapshot before close destroys the ICE state. Never log raw SDP or addresses.
+async function videoReport(peer, request, reason) {
+  const count = (description) => description?.sdp.match(/^a=candidate:/gm)?.length ?? 0;
+  const report = {
+    node: request.nodeId, monitor: request.target.monitorId, mode: request.mode, reason,
+    offer: !!peer.localDescription, answer: !!peer.remoteDescription,
+    local: count(peer.localDescription), remote: count(peer.remoteDescription),
+    ice: peer.iceConnectionState, connection: peer.connectionState,
+  };
+  try {
+    const stats = [...(await peer.getStats()).values()];
+    const video = stats.find(s => s.type === "inbound-rtp" && s.kind === "video");
+    report.packets = video?.packetsReceived ?? 0;
+    report.frames = video?.framesDecoded ?? 0;
+    report.dtls = stats.find(s => s.type === "transport")?.dtlsState;
+  } catch {
+    // A browser can discard its counters during shutdown.
+  }
+  console.warn("classctl WebRTC", JSON.stringify(report));
+  const stage = !report.offer ? "Нет предложения браузера"
+    : !report.answer ? "Нет ответа агента"
+    : !report.local ? "Нет кандидатов браузера"
+    : !report.remote ? "Нет кандидатов агента"
+    : "ICE " + report.ice;
+  return `${stage} · ICE-кандидаты ${report.local}/${report.remote} · RTP ${report.packets ?? "?"} · кадров ${report.frames ?? "?"}`;
+}
 function connectMonitor(view, id) {
   const { seat, mode } = view;
   const binding = state.nodes[seat.nodeId];
@@ -225,19 +251,21 @@ function connectMonitor(view, id) {
     waiting.getContext("2d").drawImage(image, 0, 0);
   };
   active.refresh();
-  const stop = () => {
+  const stop = (event) => {
     if (!isCurrent() || active.fallback) return;
+    if (!active.playing) videoReport(peer, request, event?.type ?? event?.name ?? "closed");
     back();
     el("notice").textContent = "Соединение с монитором завершено";
   };
-  const fallback = () => {
+  const fallback = (reason) => {
     if (!isCurrent() || active.fallback) return;
     if (active.playing || !preview()) {
-      stop();
-      el("notice").textContent = "Нет видео WebRTC. Проверьте соединение UDP или TURN.";
+      stop({ type: reason });
+      el("notice").textContent = "Нет видео WebRTC. Подробности в консоли браузера.";
       return;
     }
     // Release the exclusive channel. Only the grid subscription remains.
+    const report = videoReport(peer, request, reason);
     active.fallback = true;
     clearTimeout(active.deadline);
     view.mode = "view";
@@ -248,10 +276,13 @@ function connectMonitor(view, id) {
       ? "Нет видео WebRTC · Только превью, управление отключено"
       : "Нет видео WebRTC · Превью до 2 кадров/с";
     el("mode").textContent = status.textContent;
+    report.then(summary => {
+      if (isCurrent()) status.textContent += "\n" + summary;
+    });
   };
-  active.deadline = setTimeout(fallback, control ? 4000 : 10000);
+  active.deadline = setTimeout(() => fallback("timeout"), control ? 4000 : 10000);
   peer.onconnectionstatechange = () => {
-    if (peer.connectionState === "failed") fallback();
+    if (peer.connectionState === "failed") fallback("failed");
   };
   ws.onclose = stop;
   ws.onerror = stop;
@@ -262,8 +293,8 @@ function connectMonitor(view, id) {
   ws.onmessage = async (e) => {
     try {
       await peer.setRemoteDescription(JSON.parse(e.data));
-    } catch {
-      stop();
+    } catch (error) {
+      stop(error);
     }
   };
   ws.onopen = async () => {
@@ -277,8 +308,8 @@ function connectMonitor(view, id) {
         });
       if (isCurrent() && !active.fallback)
         ws.send(JSON.stringify({ request, offer: peer.localDescription }));
-    } catch {
-      stop();
+    } catch (error) {
+      stop(error);
     }
   };
 }
