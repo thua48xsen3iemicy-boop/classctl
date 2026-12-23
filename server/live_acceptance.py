@@ -280,7 +280,7 @@ def check_dense_grid(context, origin, status):
         )
         assert page.locator("#viewport").evaluate("el => el.scrollWidth === el.clientWidth")
         assert page.locator(".seat").evaluate_all(
-            "cards => cards.every(card => card.querySelector('.outputs').offsetWidth === card.offsetWidth)"
+            "cards => cards.every(card => card.querySelector('.outputs').offsetWidth === card.clientWidth)"
         )
         page.set_viewport_size(dict(width=1920, height=1080))
         page.keyboard.press("Control+0")
@@ -462,7 +462,15 @@ def check_overview_grid(context, origin, status):
         assert all(b["width"] > b["height"] for b in boxes)
         assert boxes[1]["x"] - boxes[0]["x"] - boxes[0]["width"] == 6
         assert boxes[4]["y"] - boxes[0]["y"] - boxes[0]["height"] == 6
-        assert cards.first.evaluate("card => getComputedStyle(card).borderWidth") == "0px"
+        assert cards.evaluate_all("""cards => cards.every(card => {
+            const style = getComputedStyle(card);
+            const header = card.querySelector('.caption').getBoundingClientRect();
+            const screens = card.querySelector('.outputs').getBoundingClientRect();
+            return style.borderWidth === '1px' && style.borderStyle === 'solid' &&
+                style.backgroundColor !== getComputedStyle(document.documentElement).backgroundColor &&
+                header.left === screens.left && header.right === screens.right &&
+                header.bottom === screens.top;
+        })""")
         dual = cards.first.locator(".monitor").all()
         assert [m.get_attribute("aria-label") for m in dual] == [
             "pc-01 · Экран 1",
