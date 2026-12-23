@@ -38,6 +38,24 @@ def exercise(page, tmp, monitor):
     rooms["lab-a"].append("control")
     policy.write_text(json.dumps(config))
     page.wait_for_timeout(800)
+    second_screen.click(modifiers=["Shift"])
+    page.wait_for_function(
+        "document.querySelector('#mode').textContent==='Управление включено'"
+    )
+    assert page.locator("#target").text_content() == "pc-01 · Все мониторы"
+    assert page.locator("#swap").is_hidden()
+    box = page.locator("video").bounding_box()
+    # DUMMY1 sits to the right of DUMMY0 on this disposable display.
+    width = monitor["x"] + monitor["width"]
+    for x in (monitor["x"] // 2, monitor["x"] + monitor["width"] // 2):
+        page.mouse.move(
+            box["x"] + box["width"] * x / width,
+            box["y"] + box["height"] / 2,
+        )
+        wait(lambda: abs(root.query_pointer().root_x - x) <= 2)
+    assert not held()
+    page.keyboard.press("Escape")
+    page.locator("#focus").wait_for(state="hidden")
     second_screen.click(button="middle")
     page.get_by_text("Режим просмотра", exact=True).wait_for()
     page.locator("video").click(button="right")

@@ -822,6 +822,17 @@ with patch("pwd.getpwuid", return_value=pwd.struct_passwd(user)):
             arg=[monitor["width"], monitor["height"]],
         )
 
+    thumbnail.click(modifiers=["Shift"])
+    wait_for_video({
+        "width": max(m["x"] + m["width"] for m in monitors) - min(m["x"] for m in monitors),
+        "height": max(m["y"] + m["height"] for m in monitors) - min(m["y"] for m in monitors),
+    })
+    assert page.locator("#swap").is_hidden()
+    assert page.locator("#mode").text_content() == "Режим просмотра"
+    page.keyboard.press("Escape")
+    page.locator("#focus").wait_for(state="hidden")
+    assert page.evaluate(kept_previews)
+
     for index, monitor in enumerate((first, second), 1):
         label = "pc-01 · " + monitor["monitorId"]
         thumbnail = page.get_by_role("button", name=f"pc-01 · Экран {index}", exact=True)

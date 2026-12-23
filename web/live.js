@@ -143,7 +143,7 @@ function signature(seat) {
     state.wheelNodes?.includes(seat.nodeId),
   ]);
 }
-function openView(seat, id, trigger, requestedMode = "control") {
+function openView(seat, target, trigger, requestedMode = "control") {
   const mode = state.controlNodes?.includes(seat.nodeId) ? requestedMode : "view";
   const view = {
     seat, trigger, mode, signature: signature(seat),
@@ -163,14 +163,14 @@ function openView(seat, id, trigger, requestedMode = "control") {
     })
     .catch(() => {});
   el("notice").textContent = "";
-  connectMonitor(view, id);
+  connectMonitor(view, target);
   el("handle").focus({ preventScroll: true });
 }
 // Snapshot before close destroys the ICE state. Never log raw SDP or addresses.
 async function videoReport(peer, request, reason) {
   const count = (description) => description?.sdp.match(/^a=candidate:/gm)?.length ?? 0;
   const report = {
-    node: request.nodeId, monitor: request.target.monitorId, mode: request.mode, reason,
+    node: request.nodeId, monitor: request.target.monitorId ?? "desktop", mode: request.mode, reason,
     offer: !!peer.localDescription, answer: !!peer.remoteDescription,
     local: count(peer.localDescription), remote: count(peer.remoteDescription),
     ice: peer.iceConnectionState, connection: peer.connectionState,
@@ -192,7 +192,7 @@ async function videoReport(peer, request, reason) {
     : "ICE " + report.ice;
   return `${stage} · ICE-кандидаты ${report.local}/${report.remote} · RTP ${report.packets ?? "?"} · кадров ${report.frames ?? "?"}`;
 }
-function connectMonitor(view, id) {
+function connectMonitor(view, target) {
   const { seat, mode } = view;
   const binding = state.nodes[seat.nodeId];
   const control = mode === "control";
@@ -204,12 +204,12 @@ function connectMonitor(view, id) {
   status.className = "video-status";
   status.setAttribute("role", "status");
   status.textContent = "Подключение к видео…";
-  const active = { ws, peer, video, id, waiting, status };
+  const active = { ws, peer, video, target, waiting, status };
   const isCurrent = () => focus === view && view.connection === active;
   view.connection = active;
-  el("swap").hidden = binding.session.monitors.length < 2;
+  el("swap").hidden = target.scope === "desktop" || binding.session.monitors.length < 2;
   el("swap").removeAttribute("aria-disabled");
-  el("target").textContent = seat.nodeId + " · " + id;
+  el("target").textContent = seat.nodeId + " · " + (target.monitorId ?? "Все мониторы");
   el("mode").textContent = "Подключение…";
   const request = {
     version: 1,
@@ -218,7 +218,7 @@ function connectMonitor(view, id) {
     sessionId: binding.session.sessionId,
     layoutRevision: binding.session.layoutRevision,
     mode,
-    target: { scope: "monitor", monitorId: id },
+    target,
   };
   video.autoplay = true;
   video.muted = true;
@@ -238,17 +238,34 @@ function connectMonitor(view, id) {
     } else el("mode").textContent = "Режим просмотра";
   };
   monitorView.append(video, waiting, status);
-  const preview = cards.get(seat.seatId).previews.get(id);
+  const previews = cards.get(seat.seatId).previews;
+  const outputs = binding.session.monitors.filter(m =>
+    target.scope === "desktop" || m.monitorId === target.monitorId);
+  const left = Math.min(...outputs.map(m => m.x));
+  const top = Math.min(...outputs.map(m => m.y));
+  const width = Math.max(...outputs.map(m => m.x + m.width)) - left;
+  const height = Math.max(...outputs.map(m => m.y + m.height)) - top;
+  const ready = () => outputs.every(m => previews.get(m.monitorId)());
   active.refresh = () => {
-    const image = preview();
-    if (!image) {
+    if (!ready()) {
       waiting.width = 1;
       if (active.fallback) back();
       return;
     }
-    waiting.width = image.width;
-    waiting.height = image.height;
-    waiting.getContext("2d").drawImage(image, 0, 0);
+    if (outputs.length === 1) {
+      const image = previews.get(target.monitorId)();
+      waiting.width = image.width;
+      waiting.height = image.height;
+      waiting.getContext("2d").drawImage(image, 0, 0);
+      return;
+    }
+    const scale = Math.min(1, 1920 / width, 1080 / height);
+    waiting.width = Math.ceil(width * scale);
+    waiting.height = Math.ceil(height * scale);
+    const context = waiting.getContext("2d");
+    context.scale(scale, scale);
+    for (const m of outputs)
+      context.drawImage(previews.get(m.monitorId)(), m.x - left, m.y - top, m.width, m.height);
   };
   active.refresh();
   const stop = (event) => {
@@ -259,7 +276,7 @@ function connectMonitor(view, id) {
   };
   const fallback = (reason) => {
     if (!isCurrent() || active.fallback) return;
-    if (active.playing || !preview()) {
+    if (active.playing || !ready()) {
       stop({ type: reason });
       el("notice").textContent = "Нет видео WebRTC. Подробности в консоли браузера.";
       return;
@@ -316,10 +333,10 @@ function connectMonitor(view, id) {
 async function switchMonitor(step) {
   const view = focus;
   const current = view?.connection;
-  if (!current) return;
+  if (!current || current.target.scope === "desktop") return;
   const monitors = state.nodes[view.seat.nodeId].session.monitors;
   if (monitors.length < 2) return;
-  const index = monitors.findIndex((monitor) => monitor.monitorId === current.id);
+  const index = monitors.findIndex((monitor) => monitor.monitorId === current.target.monitorId);
   const next = monitors[(index + step + monitors.length) % monitors.length];
   view.connection = null;
   el("swap").setAttribute("aria-disabled", "true");
@@ -331,7 +348,7 @@ async function switchMonitor(step) {
   });
   closeConnection(current);
   await closed;
-  if (focus === view) connectMonitor(view, next.monitorId);
+  if (focus === view) connectMonitor(view, { scope: "monitor", monitorId: next.monitorId });
 }
 el("swap").onclick = () => switchMonitor(1);
 monitorView.addEventListener("contextmenu", (event) => {
@@ -365,7 +382,8 @@ function preview(seat, binding, m, name, identity, outputs, previews, onDisconne
   previews.set(m.monitorId, () => !previewIssue && canvas.width > 1 ? canvas : null);
   function refreshFocus() {
     const active = focus?.connection;
-    if (focus?.seat === seat && active?.id === m.monitorId && !active.playing)
+    if (focus?.seat === seat && active && !active.playing &&
+        (active.target.scope === "desktop" || active.target.monitorId === m.monitorId))
       active.refresh();
   }
   let previewIssue;
@@ -382,14 +400,18 @@ function preview(seat, binding, m, name, identity, outputs, previews, onDisconne
   panel.className = "monitor";
   panel.type = "button";
   panel.setAttribute("aria-label", seat.nodeId + " · " + name);
-  panel.onclick = () => openView(seat, m.monitorId, panel);
+  const monitor = { scope: "monitor", monitorId: m.monitorId };
+  panel.onclick = (event) => {
+    const all = event.shiftKey && binding.session.monitors.length > 1;
+    openView(seat, all ? { scope: "desktop" } : monitor, panel);
+  };
   panel.addEventListener("mousedown", (event) => {
     if (event.button === 1) event.preventDefault();
   });
   panel.addEventListener("auxclick", (event) => {
     if (event.button !== 1) return;
     event.preventDefault();
-    openView(seat, m.monitorId, panel, "view");
+    openView(seat, monitor, panel, "view");
   });
   outputs.append(panel);
   let verified = 0,
